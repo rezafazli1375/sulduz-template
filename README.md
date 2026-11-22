@@ -105,6 +105,8 @@ bash -n install.sh src/bin/theme
 
 تست مخرب چرخهٔ نصب و حذف (`tests/test_installer.sh`) چون `/opt`، `/etc` و دیتابیس را پاک می‌کند، فقط داخل GitHub Actions اجازهٔ اجرا دارد.
 
+تعریف CI در `ops/github-actions-validate.yml` نگه داشته شده است؛ برای فعال‌کردن آن فایل را به `.github/workflows/validate.yml` کپی کنید و push کنید (توکن شخصی این مخزن scope `workflow` ندارد، بنابراین فایل workflow مستقیماً در `.github` قابل push نیست).
+
 ## مجوز و منشأ
 
 این مخزن یک fork از `masihamini00/3x-ui-subscription-template` نسخهٔ 1.0.7 است و تحت همان مجوز GPL-3.0 منتشر می‌شود؛ اعتبار نسخهٔ اصلی و کتابخانه‌های شخص ثالث در [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) و [LICENSE](LICENSE) حفظ شده است. تغییرات این نسخه در بخش «تغییرات» بالا آمده است.
