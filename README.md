@@ -11,13 +11,13 @@
 با کاربر `root` روی همان سروری که 3X-UI نصب است:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-subscription-template/main/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-template/main/install.sh)
 ```
 
 اگر صفحهٔ اشتراک از تونل، CDN یا reverse proxy عبور می‌کند و پورت مستقیم گزارش‌گیر برای کاربران در دسترس نیست، حالت Same-Origin را نصب کنید (مسیر `/sub/` به 3X-UI و `/v1/history/` به گزارش‌گیر می‌رود؛ پورت عمومی تازه لازم نیست):
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-subscription-template/main/install.sh) --same-origin
+bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-template/main/install.sh) --same-origin
 ```
 
 ### --no-panel-restart (ویژگی این نسخه)
@@ -25,7 +25,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-subscri
 نصب‌کنندهٔ بالادستی در پایان `x-ui.service` را restart می‌کند؛ این کار Xray را هم ری‌استارت می‌کند و چند ثانیه اتصال همهٔ کاربران را قطع می‌کند. روی پنلی که ترافیک زنده دارد می‌توانید آن را حذف کنید:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-subscription-template/main/install.sh) --no-panel-restart
+bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-template/main/install.sh) --no-panel-restart
 ```
 
 در این حالت فایل‌های قالب به‌صورت اتمیک جابه‌جا می‌شوند و هر زمان که خواستید با `systemctl restart x-ui.service` ری‌استارت را انجام دهید. اگر فقط محتوای قالب عوض شده و `subThemeDir` از قبل روی همین مسیر بوده، معمولاً نیازی به ری‌استارت نیست.
@@ -39,7 +39,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-subscri
 ```bash
 sudo XUI_SOURCE_DB=/etc/sulduz_xui/sulduz_xui.db \
      THEME_PANEL_SERVICE=sulduz_xui.service \
-     bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-subscription-template/main/install.sh) --no-panel-restart
+     bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-template/main/install.sh) --no-panel-restart
 ```
 
 - نام سرویس در `/etc/3x-ui-subscription-dashboard/panel_service` و مسیر دیتابیس در `history.env` ثبت می‌شود؛ از آن به بعد `theme update`، `theme sync`، گزارش‌گیر و حتی `theme uninstall` همان پنل را می‌شناسند و فقط همان سرویس restart می‌شود.

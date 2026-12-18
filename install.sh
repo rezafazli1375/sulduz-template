@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 APP="3x-ui-subscription-dashboard"
-REPO="${THEME_REPO:-rezafazli1375/sulduz-subscription-template}"
+REPO="${THEME_REPO:-rezafazli1375/sulduz-template}"
 REF="${THEME_REF:-main}"
 INSTALL_ROOT="/opt/${APP}"
 CONFIG_DIR="/etc/${APP}"
