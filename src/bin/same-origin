@@ -22,22 +22,56 @@ die() {
 
 load_panel_environment() {
     local file
+    # Precedence: an explicit value from the caller, then the record this
+    # dashboard wrote when it was installed ($CONFIG_DIR/history.env, which the
+    # services get through EnvironmentFile=), then the panel's own environment
+    # file, then the upstream default.  A host can run more than one 3X-UI
+    # installation -- the Sulduz XUI fork keeps sulduz_xui.service and
+    # /etc/sulduz_xui/sulduz_xui.db beside an upstream x-ui.service -- and
+    # re-deriving the path here could quietly point this command at the other
+    # panel.  Linking or copying a database to <folder>/x-ui.db is no alternative
+    # either: SQLite builds the -wal and -shm names from the path string it was
+    # handed, so two names for one file give each writer its own write-ahead log
+    # and both end up reading a stale database.
+    local wanted_source_db="${XUI_SOURCE_DB:-}"
+    local wanted_db_type="${XUI_DB_TYPE:-}"
+    local wanted_dsn="${XUI_DB_DSN:-${PGDATABASE:-}}"
+    if [[ -r "$CONFIG_DIR/history.env" ]]; then
+        # shellcheck disable=SC1091
+        . "$CONFIG_DIR/history.env"
+    fi
+    local stored_source_db="${wanted_source_db:-${XUI_SOURCE_DB:-}}"
+    local stored_db_type="${wanted_db_type:-${XUI_SOURCE_DB_TYPE:-${XUI_DB_TYPE:-}}}"
+    local stored_dsn="${wanted_dsn:-${PGDATABASE:-}}"
     set -a
     for file in /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui; do
-        # shellcheck disable=SC1090
-        [[ ! -r "$file" ]] || . "$file"
+        if [[ -r "$file" ]]; then
+            # These files are installed and owned by the 3X-UI system service.
+            # shellcheck disable=SC1090
+            . "$file"
+        fi
     done
     set +a
-    case "${XUI_DB_TYPE:-sqlite}" in
+    [[ -z "$stored_source_db" ]] || export XUI_SOURCE_DB="$stored_source_db"
+    case "${stored_db_type:-${XUI_DB_TYPE:-sqlite}}" in
         postgres|postgresql|pg)
             export XUI_DB_TYPE=postgres
-            export PGDATABASE="${XUI_DB_DSN:?XUI_DB_DSN is missing}"
+            export XUI_DB_DSN="${stored_dsn:-${XUI_DB_DSN:?XUI_DB_DSN is missing}}"
+            export PGDATABASE="$XUI_DB_DSN"
             ;;
         *)
-            export XUI_DB_TYPE=sqlite
-            export XUI_SOURCE_DB="${XUI_DB_FOLDER:-/etc/x-ui}/x-ui.db"
+            export XUI_DB_TYPE="sqlite"
+            export XUI_SOURCE_DB="${XUI_SOURCE_DB:-${XUI_DB_FOLDER:-/etc/x-ui}/x-ui.db}"
             ;;
     esac
+}
+
+panel_service() {
+    local stored=""
+    if [[ -r "$CONFIG_DIR/panel_service" ]]; then
+        stored=$(<"$CONFIG_DIR/panel_service")
+    fi
+    printf '%s\n' "${stored:-x-ui.service}"
 }
 
 panel() {
@@ -215,7 +249,7 @@ rollback_enable() {
         panel set subPort "$ENABLE_BEFORE_PORT" >/dev/null 2>&1 || true
         panel set subListen "$ENABLE_BEFORE_LISTEN" >/dev/null 2>&1 || true
         panel set subURI "$ENABLE_BEFORE_URI" >/dev/null 2>&1 || true
-        systemctl restart x-ui.service >/dev/null 2>&1 || true
+        systemctl restart "$(panel_service)" >/dev/null 2>&1 || true
     fi
     [[ "$ENABLE_FRESH" != true ]] || rm -f "$STATE_FILE" "$MARKER_FILE"
     [[ -z "$ENABLE_CONFIG_BACKUP" ]] || rm -f "$ENABLE_CONFIG_BACKUP"
@@ -252,7 +286,7 @@ enable_same_origin() {
     panel set subPort "$internal_port"
     panel set subListen 127.0.0.1
     panel set subURI "$public_uri"
-    systemctl restart x-ui.service
+    systemctl restart "$(panel_service)"
     systemctl enable nginx.service >/dev/null 2>&1 || true
     systemctl restart nginx.service
     local public_port public_scheme public_domain status
@@ -289,7 +323,7 @@ disable_same_origin() {
         systemctl reload nginx.service >/dev/null 2>&1 || true
     fi
     restore_panel_settings
-    systemctl restart x-ui.service
+    systemctl restart "$(panel_service)"
     rm -f "$STATE_FILE" "$MARKER_FILE"
     [[ -z "$config_backup" ]] || rm -f "$config_backup"
 }

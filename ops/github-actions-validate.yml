@@ -25,6 +25,7 @@ jobs:
           python3 -m py_compile src/service/history_service.py src/tools/panel_settings.py
           python3 tests/test_history_service.py
           python3 tests/test_panel_settings.py
+          python3 tests/test_panel_selection.py
           python3 tests/test_package.py
       - name: Validate template JavaScript
         run: |

@@ -13,6 +13,13 @@ MANAGED_THEME_DIR="${CURRENT_LINK}/theme/"
 HISTORY_SERVICE="theme-history.service"
 SYNC_SERVICE="theme-settings-sync.service"
 SYNC_TIMER="theme-settings-sync.timer"
+# The systemd unit of the panel this dashboard is attached to. A host can run
+# more than one 3X-UI installation -- the Sulduz XUI fork ships
+# sulduz_xui.service beside an upstream x-ui.service on the same machine -- and
+# this dashboard must only ever restart the panel whose database it writes
+# subThemeDir into. THEME_PANEL_SERVICE names that unit; without it the
+# upstream default keeps working unchanged.
+PANEL_SERVICE="${THEME_PANEL_SERVICE:-x-ui.service}"
 SAME_ORIGIN=false
 UPDATE=false
 NO_PANEL_RESTART=false
@@ -69,6 +76,7 @@ show_install_result() {
     result_line "${BOLD}${GREEN}" "SUCCESS: Installation completed successfully"
     printf '%s├%s┤%s\n' "$CYAN" "$border" "$RESET"
     result_line "$BOLD" "Template: $MANAGED_THEME_DIR"
+    result_line "$BOLD" "Panel service: $PANEL_SERVICE"
     if [[ "$SAME_ORIGIN" == true ]]; then
         result_line "${BOLD}${GREEN}" "History API: same origin (/v1/history/)"
         result_line "$YELLOW" "Tunnel/firewall: no additional public port is required."
@@ -142,7 +150,13 @@ rollback() {
     systemctl daemon-reload >/dev/null 2>&1
     if [[ "$INSTALLED_BEFORE" == true ]]; then
         systemctl restart "$HISTORY_SERVICE" >/dev/null 2>&1
-        systemctl restart x-ui.service >/dev/null 2>&1
+        # Rolling back a failed upgrade replaced the theme files the panel has
+        # already read, so a restart is what brings the old page back.  It is
+        # still the operator's call: --no-panel-restart means "never drop my
+        # tunnels", and a rollback that restarts anyway breaks that promise.
+        if [[ "$NO_PANEL_RESTART" != true ]]; then
+            systemctl restart "$PANEL_SERVICE" >/dev/null 2>&1
+        fi
     else
         systemctl disable --now "$SYNC_TIMER" "$HISTORY_SERVICE" >/dev/null 2>&1
         [[ "$HAD_INSTALL_ROOT" == true ]] || rm -rf -- "$INSTALL_ROOT"
@@ -178,12 +192,27 @@ case "${THEME_SAME_ORIGIN:-}" in
 esac
 [[ ! -f "$CONFIG_DIR/same_origin_enabled" ]] || SAME_ORIGIN=true
 
+# An upgrade keeps the panel the dashboard is already attached to, unless the
+# caller names another one. Without this, re-running install.sh on a host that
+# also runs upstream x-ui would move the dashboard -- and its restarts -- to a
+# different panel.
+if [[ -z "${THEME_PANEL_SERVICE:-}" && -r "$CONFIG_DIR/panel_service" ]]; then
+    PANEL_SERVICE=$(<"$CONFIG_DIR/panel_service")
+fi
+case "$PANEL_SERVICE" in
+    *.service) ;;
+    *) die "THEME_PANEL_SERVICE must be a systemd unit name ending in .service." ;;
+esac
+case "$PANEL_SERVICE" in
+    */* | *[!A-Za-z0-9._@-]*) die "THEME_PANEL_SERVICE must be a systemd unit name ending in .service." ;;
+esac
+
 [[ ${EUID:-$(id -u)} -eq 0 ]] || die "Run this installer as root."
 [[ $(uname -s) == Linux ]] || die "This installer supports Linux only."
 for command in python3 systemctl curl tar; do
     command -v "$command" >/dev/null 2>&1 || die "$command is required."
 done
-systemctl cat x-ui.service >/dev/null 2>&1 || die "The x-ui systemd service was not found."
+systemctl cat "$PANEL_SERVICE" >/dev/null 2>&1 || die "The $PANEL_SERVICE systemd service was not found."
 
 WORK_DIR=$(mktemp -d)
 trap finish EXIT
@@ -215,6 +244,27 @@ done
 
 load_panel_environment() {
     local file
+    # Precedence: an explicit value from the caller, then the record this
+    # dashboard wrote when it was installed ($CONFIG_DIR/history.env, which the
+    # services get through EnvironmentFile=), then the panel's own environment
+    # file, then the upstream default.  A host can run more than one 3X-UI
+    # installation -- the Sulduz XUI fork keeps sulduz_xui.service and
+    # /etc/sulduz_xui/sulduz_xui.db beside an upstream x-ui.service -- and
+    # re-deriving the path here could quietly point this command at the other
+    # panel.  Linking or copying a database to <folder>/x-ui.db is no alternative
+    # either: SQLite builds the -wal and -shm names from the path string it was
+    # handed, so two names for one file give each writer its own write-ahead log
+    # and both end up reading a stale database.
+    local wanted_source_db="${XUI_SOURCE_DB:-}"
+    local wanted_db_type="${XUI_DB_TYPE:-}"
+    local wanted_dsn="${XUI_DB_DSN:-${PGDATABASE:-}}"
+    if [[ -r "$CONFIG_DIR/history.env" ]]; then
+        # shellcheck disable=SC1091
+        . "$CONFIG_DIR/history.env"
+    fi
+    local stored_source_db="${wanted_source_db:-${XUI_SOURCE_DB:-}}"
+    local stored_db_type="${wanted_db_type:-${XUI_SOURCE_DB_TYPE:-${XUI_DB_TYPE:-}}}"
+    local stored_dsn="${wanted_dsn:-${PGDATABASE:-}}"
     set -a
     for file in /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui; do
         if [[ -r "$file" ]]; then
@@ -224,9 +274,11 @@ load_panel_environment() {
         fi
     done
     set +a
-    case "${XUI_DB_TYPE:-sqlite}" in
+    [[ -z "$stored_source_db" ]] || export XUI_SOURCE_DB="$stored_source_db"
+    case "${stored_db_type:-${XUI_DB_TYPE:-sqlite}}" in
         postgres|postgresql|pg)
             export XUI_DB_TYPE="postgres"
+            export XUI_DB_DSN="${stored_dsn:-${XUI_DB_DSN:-}}"
             [[ -n ${XUI_DB_DSN:-} ]] || die "XUI_DB_DSN is missing."
             export PGDATABASE="$XUI_DB_DSN"
             command -v psql >/dev/null 2>&1 || die "psql is required for PostgreSQL."
@@ -234,7 +286,7 @@ load_panel_environment() {
             ;;
         *)
             export XUI_DB_TYPE="sqlite"
-            export XUI_SOURCE_DB="${XUI_DB_FOLDER:-/etc/x-ui}/x-ui.db"
+            export XUI_SOURCE_DB="${XUI_SOURCE_DB:-${XUI_DB_FOLDER:-/etc/x-ui}/x-ui.db}"
             ;;
     esac
 }
@@ -282,6 +334,7 @@ if [[ ! -f "$CONFIG_DIR/previous_theme_dir" ]]; then
 fi
 printf '%s\n' "$REPO" >"$CONFIG_DIR/repo"
 printf '%s\n' "$REF" >"$CONFIG_DIR/ref"
+printf '%s\n' "$PANEL_SERVICE" >"$CONFIG_DIR/panel_service"
 
 if [[ -r "$CONFIG_DIR/history_port" ]]; then
     HISTORY_PORT=$(<"$CONFIG_DIR/history_port")
@@ -349,13 +402,13 @@ python3 "$RELEASE_DIR/tools/panel_settings.py" set subThemeDir "$MANAGED_THEME_D
 systemctl enable --now "$HISTORY_SERVICE" "$SYNC_TIMER" >/dev/null
 systemctl restart "$HISTORY_SERVICE"
 if [[ "$NO_PANEL_RESTART" == true ]]; then
-    # Some panels carry live tunnels; restarting x-ui also restarts Xray and
-    # drops every connected client for a few seconds.  The template files are
-    # replaced atomically, so an operator who cannot afford that blip can
-    # restart x-ui later by hand.
-    log "x-ui.service was NOT restarted (--no-panel-restart). Run 'systemctl restart x-ui.service' in a quiet moment if the page keeps the old template."
+    # Some panels carry live tunnels; restarting the panel also restarts Xray
+    # and drops every connected client for a few seconds.  The template files
+    # are replaced atomically, so an operator who cannot afford that blip can
+    # restart the panel later by hand.
+    log "$PANEL_SERVICE was NOT restarted (--no-panel-restart). Run 'systemctl restart $PANEL_SERVICE' in a quiet moment if the page keeps the old template."
 else
-    systemctl restart x-ui.service
+    systemctl restart "$PANEL_SERVICE"
 fi
 
 cert=$(python3 "$RELEASE_DIR/tools/panel_settings.py" get subCertFile)

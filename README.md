@@ -32,9 +32,23 @@ bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-subscri
 
 در نصب عادی، پورت گزارش‌گیر از `2097/tcp` شروع می‌شود و اولین پورت آزاد انتخاب می‌گردد؛ اگر فایروال فعال است، همان پورت را TCP باز کنید.
 
+### نصب کنار یک پنل دیگر (XUI_SOURCE_DB و THEME_PANEL_SERVICE)
+
+اگر روی سرور بیش از یک نصب 3X-UI در حال اجرا باشد — مثلاً پنل [sulduz_xui](https://github.com/rezafazli1375/sulduz_xui_v3) با سرویس `sulduz_xui.service` و دیتابیس `/etc/sulduz_xui/sulduz_xui.db` در کنار `x-ui` بالادستی — پیش‌فرض‌ها قالب را به پنل بالادستی وصل می‌کند. برای وصل‌کردن آن به پنل دلخواه، همان لحظهٔ نصب نام سرویس و فایل دیتابیس را مشخص کنید:
+
+```bash
+sudo XUI_SOURCE_DB=/etc/sulduz_xui/sulduz_xui.db \
+     THEME_PANEL_SERVICE=sulduz_xui.service \
+     bash <(curl -fsSL https://raw.githubusercontent.com/rezafazli1375/sulduz-subscription-template/main/install.sh) --no-panel-restart
+```
+
+- نام سرویس در `/etc/3x-ui-subscription-dashboard/panel_service` و مسیر دیتابیس در `history.env` ثبت می‌شود؛ از آن به بعد `theme update`، `theme sync`، گزارش‌گیر و حتی `theme uninstall` همان پنل را می‌شناسند و فقط همان سرویس restart می‌شود.
+- اولویت انتخاب دیتابیس: متغیر محیطی caller ← فایل `history.env` (همان پنلی که نصب شده) ← فایل محیط سرویس پنل ← پیش‌فرض بالادستی (`/etc/x-ui/x-ui.db`).
+- به‌جای این روش «نرم‌افزاری» از ساختن فایل `x-ui.db` به‌صورت symlink یا hard link در پوشهٔ پنل استفاده **نمی‌شود**: SQLite نام فایل‌های `-wal` و `-shm` را از همان رشتهٔ مسیری می‌سازد که به آن داده شده است؛ پس دو نام برای یک فایل یعنی دو write-ahead log مستقل روی یک دیتابیس، خواندن دادهٔ کهنه و در نهایت امکان خرابی دیتابیس.
+
 ### پیش‌نیازها
 
-- نسخهٔ بروز 3X-UI با سرویس `x-ui.service`
+- نسخهٔ بروز 3X-UI با سرویس `x-ui.service` (برای پنل‌های دیگر مثل sulduz_xui، بخش «نصب کنار یک پنل دیگر»)
 - لینوکس با systemd
 - ابزارهای `bash`، `curl`، `tar` و Python 3
 - برای پنل‌های دارای PostgreSQL: `psql` و `pg_dump`
@@ -61,6 +75,14 @@ Theme Manager
 ```bash
 THEME_NO_PANEL_RESTART=1 theme update
 ```
+
+## تغییرات نسخهٔ 1.0.2
+
+- **پشتیبانی از سروری که چند نصب 3X-UI دارد.** دو متغیر محیطی تازه: `XUI_SOURCE_DB` (فایل دیتابیس پنل مقصد) و `THEME_PANEL_SERVICE` (نام سرویس systemd پنل مقصد). پیش‌فرض هر دو همان رفتار قبلی است (`/etc/x-ui/x-ui.db` و `x-ui.service`)، پس نصب روی تک‌پنلی تغییری نمی‌کند.
+- انتخاب دیتابیس در `install.sh`، `src/bin/theme` و `src/bin/same-origin` به یک قانون واحد رسید: مقدار caller، سپس رکورد نصب (`history.env`)، سپس فایل محیط سرویس پنل، سپس پیش‌فرض بالادستی. قبلاً هر اجرا با `XUI_DB_FOLDER` دوباره مسیر را می‌ساخت، پس `theme update` یا `theme sync` روی سرور چندپنلی می‌توانست به پنل دیگری برود.
+- `--no-panel-restart` حالا در مسیر rollback هم رعایت می‌شود؛ پیش از این، شکست خوردن یک update باعث restart شدن پنل و قطع شدن تونل‌ها می‌شد.
+- سرویس پنل انتخابی در `/etc/3x-ui-subscription-dashboard/panel_service` ثبت می‌شود و در جعبهٔ نتیجهٔ نصب نمایش داده می‌شود؛ `theme uninstall` فقط همان سرویس را restart می‌کند.
+- تست‌ها: `tests/test_panel_selection.py` اولویت انتخاب دیتابیس را در هر سه اسکریپت اجرا می‌کند و `tests/test_package.py` بازمی‌گرداند هر مرجوع‌سازی سخت‌کدشده به `x-ui.service`.
 
 ## تغییرات نسخهٔ 1.0.1
 
@@ -101,10 +123,12 @@ API عمومی فقط گزارش مصرف هفت‌روزه و اطلاعات ه
 ```bash
 python3 tests/test_history_service.py
 python3 tests/test_panel_settings.py
+python3 tests/test_panel_selection.py
 python3 tests/test_package.py
 node tests/test_template.js
 node tests/test_endpoint_key.js
-bash -n install.sh src/bin/theme
+bash -n install.sh src/bin/theme src/bin/same-origin tests/test_installer.sh
+shellcheck install.sh src/bin/theme src/bin/same-origin tests/test_installer.sh
 ```
 
 تست مخرب چرخهٔ نصب و حذف (`tests/test_installer.sh`) چون `/opt`، `/etc` و دیتابیس را پاک می‌کند، فقط داخل GitHub Actions اجازهٔ اجرا دارد.

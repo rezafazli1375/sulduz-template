@@ -58,6 +58,24 @@ assert "previous_sub_listen" in same_origin
 assert "previous_sub_uri" in same_origin
 assert "does not support custom subscription templates" not in installer
 
+# A host can run more than one 3X-UI installation (the Sulduz XUI fork keeps its
+# own service and database beside an upstream x-ui.service). Every entry point
+# must therefore keep the panel it was handed instead of re-deriving a default.
+for name, script in (
+    ("install.sh", installer),
+    ("src/bin/theme", manager),
+    ("src/bin/same-origin", same_origin),
+):
+    assert "${XUI_SOURCE_DB:-${XUI_DB_FOLDER:-/etc/x-ui}/x-ui.db}" in script, name
+    assert "stored_source_db=" in script, name
+    assert "systemctl restart x-ui.service" not in script, name
+    assert "systemctl cat x-ui.service" not in script, name
+assert 'PANEL_SERVICE="${THEME_PANEL_SERVICE:-x-ui.service}"' in installer
+assert '"$PANEL_SERVICE" >"$CONFIG_DIR/panel_service"' in installer
+assert "if [[ -z \"${THEME_PANEL_SERVICE:-}\" && -r \"$CONFIG_DIR/panel_service\" ]]" in installer
+assert "resolve_panel_service" in manager
+assert 'panel_service()' in same_origin
+
 private_key_marker = b"BEGIN " + b"OPENSSH PRIVATE KEY"
 for path in ROOT.rglob("*"):
     if not path.is_file() or ".git" in path.parts:

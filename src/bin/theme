@@ -60,6 +60,27 @@ require_root() {
 
 load_panel_environment() {
     local file
+    # Precedence: an explicit value from the caller, then the record this
+    # dashboard wrote when it was installed ($CONFIG_DIR/history.env, which the
+    # services get through EnvironmentFile=), then the panel's own environment
+    # file, then the upstream default.  A host can run more than one 3X-UI
+    # installation -- the Sulduz XUI fork keeps sulduz_xui.service and
+    # /etc/sulduz_xui/sulduz_xui.db beside an upstream x-ui.service -- and
+    # re-deriving the path here could quietly point this command at the other
+    # panel.  Linking or copying a database to <folder>/x-ui.db is no alternative
+    # either: SQLite builds the -wal and -shm names from the path string it was
+    # handed, so two names for one file give each writer its own write-ahead log
+    # and both end up reading a stale database.
+    local wanted_source_db="${XUI_SOURCE_DB:-}"
+    local wanted_db_type="${XUI_DB_TYPE:-}"
+    local wanted_dsn="${XUI_DB_DSN:-${PGDATABASE:-}}"
+    if [[ -r "$CONFIG_DIR/history.env" ]]; then
+        # shellcheck disable=SC1091
+        . "$CONFIG_DIR/history.env"
+    fi
+    local stored_source_db="${wanted_source_db:-${XUI_SOURCE_DB:-}}"
+    local stored_db_type="${wanted_db_type:-${XUI_SOURCE_DB_TYPE:-${XUI_DB_TYPE:-}}}"
+    local stored_dsn="${wanted_dsn:-${PGDATABASE:-}}"
     set -a
     for file in /etc/default/x-ui /etc/conf.d/x-ui /etc/sysconfig/x-ui; do
         if [[ -r "$file" ]]; then
@@ -69,23 +90,37 @@ load_panel_environment() {
         fi
     done
     set +a
-
-    case "${XUI_DB_TYPE:-sqlite}" in
+    [[ -z "$stored_source_db" ]] || export XUI_SOURCE_DB="$stored_source_db"
+    case "${stored_db_type:-${XUI_DB_TYPE:-sqlite}}" in
         postgres|postgresql|pg)
             export XUI_DB_TYPE="postgres"
+            export XUI_DB_DSN="${stored_dsn:-${XUI_DB_DSN:-}}"
             [[ -n ${XUI_DB_DSN:-} ]] || die "XUI_DB_DSN is missing."
             export PGDATABASE="$XUI_DB_DSN"
             command -v psql >/dev/null 2>&1 || die "psql is required for PostgreSQL."
             ;;
         *)
             export XUI_DB_TYPE="sqlite"
-            export XUI_SOURCE_DB="${XUI_DB_FOLDER:-/etc/x-ui}/x-ui.db"
+            export XUI_SOURCE_DB="${XUI_SOURCE_DB:-${XUI_DB_FOLDER:-/etc/x-ui}/x-ui.db}"
             ;;
     esac
 }
 
 panel_helper() {
     printf '%s/tools/panel_settings.py' "$CURRENT_LINK"
+}
+
+# Resolved from the record the installer left in $CONFIG_DIR. On a host that runs
+# more than one 3X-UI panel, only the panel this dashboard was attached to may be
+# restarted by 'theme uninstall'.
+resolve_panel_service() {
+    [[ -n "${PANEL_SERVICE:-}" ]] || {
+        if [[ -r "$CONFIG_DIR/panel_service" ]]; then
+            PANEL_SERVICE=$(<"$CONFIG_DIR/panel_service")
+        fi
+    }
+    [[ -n "${PANEL_SERVICE:-}" ]] || PANEL_SERVICE="x-ui.service"
+    printf '%s\n' "$PANEL_SERVICE"
 }
 
 write_history_environment() {
@@ -224,8 +259,9 @@ uninstall_theme() {
         "/etc/systemd/system/$SYNC_SERVICE" \
         "/etc/systemd/system/$SYNC_TIMER"
     systemctl daemon-reload
-    if systemctl list-unit-files x-ui.service >/dev/null 2>&1; then
-        systemctl restart x-ui.service || true
+    PANEL_SERVICE=$(resolve_panel_service)
+    if systemctl list-unit-files "$PANEL_SERVICE" >/dev/null 2>&1; then
+        systemctl restart "$PANEL_SERVICE" || true
     fi
 
     rm -rf -- \
